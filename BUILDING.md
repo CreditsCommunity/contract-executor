@@ -43,3 +43,35 @@ byte-identical. Each `module-info.class` differs only in the JDK version string 
 The node checks the executor's total commit count against `executor_commit_min` and
 `executor_commit_max`, and the release's config.ini pins both to 1518. Commits added on top of
 build 1518 raise the count, so such a build needs a higher `executor_commit_max`.
+
+## Running
+
+The executor's own classes form the module `com.credits.contract.executor` (the plain jar,
+`contract-executor/target/contract-executor-0.8.6.jar`, published as `contract-executor-core.jar`);
+the jar with dependencies and `sc-api-support.jar` stay on the class path. It starts only with these
+JVM options, and exits with code 4 otherwise (for instance with `java -jar contract-executor.jar`):
+
+```sh
+JDK=/path/to/jdk-11   # the node ships ojdkbuild 11.0.4
+MODULES=$("$JDK/bin/java" --list-modules | sed 's/@.*//' \
+  | grep -vx -e jdk.unsupported -e jdk.aot -e jdk.internal.vm.compiler -e jdk.internal.vm.compiler.management | paste -sd,)
+"$JDK/bin/java" -Xmx768m --illegal-access=deny --limit-modules "$MODULES" --add-modules ALL-DEFAULT \
+  --add-reads com.credits.contract.executor=ALL-UNNAMED \
+  -p contract-executor-core.jar -cp contract-executor.jar \
+  -m com.credits.contract.executor/com.credits.ExecutorApp
+```
+
+The module list is every module of the JDK except `jdk.unsupported` and the modules that require it.
+
+At start the executor logs the JDK's vendor and version and checks, in this order, before it serves
+(exit code 4 and the reasons on stderr otherwise):
+
+- the JDK is version 11 to 17, the executor runs in its module (not as an automatic module),
+  `java.lang` is not open to the class path, `jdk.unsupported` is absent, and `java.sql` and
+  `java.net.http` are present;
+- once the sandbox is installed: the security manager is the sandbox's, and a probe class defined by a
+  contract class loader and run on the thread of a call can neither read `user.home`, nor make a field
+  of `java.lang.Thread` or of the executor's sandbox accessible; and no package of the JVM's modules is
+  open, or exported beyond its module's own exports, to a contract's module (so no `--add-opens` or
+  `--add-exports` to `ALL-UNNAMED`). The outcomes are logged. The executor refuses every later call if
+  its security manager is ever replaced.

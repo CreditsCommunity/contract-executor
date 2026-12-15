@@ -7,4 +7,6 @@ public class Constants {
     public static final String CREDITS_TOKEN_NAME = "CS Credits";
     public static final int INCORRECT_JDK_VERSION = 2;
     public static final int CONTRACT_EXECUTOR_SERVER_START_ERROR = 3;
+    // started without the JVM options the sandbox relies on
+    public static final int UNCONFINED_JVM = 4;
 }

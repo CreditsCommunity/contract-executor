@@ -6,6 +6,7 @@ import com.credits.client.node.thrift.generated.WalletBalanceGetResult;
 import com.credits.client.node.thrift.generated.WalletIdGetResult;
 import com.credits.general.thrift.generated.Amount;
 import com.credits.general.util.Function;
+import com.credits.secure.Sandbox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pojo.EmitTransactionData;
@@ -75,6 +76,11 @@ public class NodeApiExecInteractionServiceImpl implements NodeApiExecStoreTransa
 
     @Override
     public void sendTransaction(long accessId, String source, String target, double amount, byte[] userData) {
+        // a call returns the transactions its own thread sends: one sent from a thread the contract started was
+        // never returned, so it is not kept either
+        if (Sandbox.startedByContract()) {
+            return;
+        }
         final var id = Thread.currentThread().getId();
         final var emittedTransactions = emittedTransactionsByThreadId.computeIfAbsent(id, k -> new ArrayList<>());
         emittedTransactions.add(new EmitTransactionData(source, target, amount, userData));

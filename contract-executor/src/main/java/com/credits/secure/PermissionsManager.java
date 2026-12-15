@@ -14,7 +14,8 @@ public class PermissionsManager {
         smartContractPermissions.add(new RuntimePermission("accessDeclaredMembers"));
         smartContractPermissions.add(new RuntimePermission("createClassLoader"));
         smartContractPermissions.add(new RuntimePermission("getProtectionDomain"));
-        smartContractPermissions.add(new RuntimePermission("defineClass"));
+        // no "defineClass": only MethodHandles.Lookup.defineClass checks it, which defines a class in the loader of
+        // the lookup class, possibly the executor's
         smartContractPermissions.add(new PropertyPermission("sun.io.serialization.extendedDebugInfo","read"));
         smartContractPermissions.add(new PropertyPermission("java.version","read"));
     }

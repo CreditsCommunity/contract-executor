@@ -90,6 +90,8 @@ On every push and pull request:
 
 ## Pitfalls
 
+- The executor runs as a module with specific JVM options (`BUILDING.md`, "Running"); started with
+  `java -jar` it refuses to serve (exit code 4). The node's `executor_command` must carry them.
 - The node accepts an executor only if its build number (git commit count) is within
   `executor_commit_min`..`executor_commit_max` of its `config.ini`; the official config pins
   1518..1518. Commits on top of 1518 raise the count, so a community build needs a higher

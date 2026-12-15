@@ -3,6 +3,7 @@ package com.credits.scapi.v0;
 import pojo.ExternalSmartContract;
 import pojo.SmartContractContextData;
 import service.executor.ContractExecutorService;
+import service.executor.ExecutorServices;
 import service.node.NodeApiExecInteractionService;
 
 import java.io.Serializable;
@@ -14,8 +15,9 @@ import static pojo.SmartContractConstants.getSessionSmartContractConstants;
 public abstract class SmartContract implements Serializable {
 
     private static final long serialVersionUID = -7544650022718657167L;
-    private static NodeApiExecInteractionService nodeApiService;
-    private static ContractExecutorService contractExecutorService;
+    // final, from the executor: no contract can replace them
+    private static final NodeApiExecInteractionService nodeApiService = ExecutorServices.instance().nodeApiService();
+    private static final ContractExecutorService contractExecutorService = ExecutorServices.instance().contractExecutorService();
     private transient Map<String, ExternalSmartContract> usedContracts;
 
     protected final transient long accessId;

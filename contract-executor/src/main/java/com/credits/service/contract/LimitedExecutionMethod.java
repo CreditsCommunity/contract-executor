@@ -1,6 +1,7 @@
 package com.credits.service.contract;
 
 import com.credits.general.thrift.generated.Variant;
+import com.credits.secure.Sandbox;
 import com.credits.thrift.ClientConnection;
 import com.credits.utils.StopWatch;
 import org.apache.thrift.annotation.Nullable;
@@ -8,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pojo.session.DeployContractSession;
 
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -23,12 +25,15 @@ class LimitedExecutionMethod<R> {
     // how often a running method looks whether its node still waits
     private static final long NODE_CHECK_MS = 250;
     protected DeployContractSession session;
+    private final ClassLoader contractLoader;
     private StopWatch stopWatch;
     private Throwable exception;
     private long threadId;
+    private Map<String, CurrentThreadMethodExecutor.Called> calledContracts = Map.of();
 
-    LimitedExecutionMethod(DeployContractSession session) {
+    LimitedExecutionMethod(DeployContractSession session, ClassLoader contractLoader) {
         this.session = session;
+        this.contractLoader = contractLoader;
     }
 
     protected R runForLimitTime(Callable<R> block) {
@@ -42,7 +47,9 @@ class LimitedExecutionMethod<R> {
             }
             return res;
         });
-        final var limitedTimeThread = new Thread(task);
+        // the method runs in a thread group of its own, with the threads it starts; they end with the call
+        final var call = Sandbox.Call.open(contractLoader, session.contractAddress);
+        final var limitedTimeThread = call.newThread(task);
         threadId = limitedTimeThread.getId();
         stopWatch = new StopWatch(limitedTimeThread);
         exception = null;
@@ -81,6 +88,9 @@ class LimitedExecutionMethod<R> {
         } finally {
             // only a deploy's constructor takes the constants: drop them after every other call too
             forgetSmartContractConstants(limitedTimeThread.getId());
+            call.end();
+            // what the call invoked through the executor, taken off the executor's record whatever happened
+            calledContracts = CurrentThreadMethodExecutor.takeCalled(limitedTimeThread.getId());
         }
         return result;
     }
@@ -126,8 +136,10 @@ class LimitedExecutionMethod<R> {
     }
 
     protected MethodResult prepareResult(Variant returnValue) {
-        return getExceptionOrNull() == null
+        final MethodResult result = getExceptionOrNull() == null
                 ? new MethodResult(returnValue, spentCpuTime(), threadId)
                 : new MethodResult(getExceptionOrNull(), spentCpuTime(), threadId);
+        result.setCalledContracts(calledContracts);
+        return result;
     }
 }

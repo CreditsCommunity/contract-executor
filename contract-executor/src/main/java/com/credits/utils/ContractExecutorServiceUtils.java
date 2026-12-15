@@ -146,15 +146,6 @@ public class ContractExecutorServiceUtils {
                 }));
     }
 
-    public static void initStaticContractFields(NodeApiExecInteractionService nodeApiExecService,
-                                                ContractExecutorService executorService,
-                                                ExecutorService threadPoolExecutor,
-                                                Class<?> contractClass) {
-        initializeSmartContractField("nodeApiService", nodeApiExecService, contractClass, null);
-        initializeSmartContractField("contractExecutorService", executorService, contractClass, null);
-        initializeSmartContractField("cachedPool", threadPoolExecutor, contractClass, null);
-    }
-
     public static void initNonStaticContractFields(long accessId,
                                                    String initiatorAddress,
                                                    Map<String, ExternalSmartContract> usedContracts,
@@ -166,9 +157,6 @@ public class ContractExecutorServiceUtils {
         initializeSmartContractField("usedContracts", usedContracts, contractClass, instance);
     }
 
-    public static void initNonStaticContractFields(InvokeMethodSession session, Object instance) {
-        initNonStaticContractFields(session.accessId, session.initiatorAddress, session.usedContracts, instance);
-    }
 
     public static Variant[][] variantArrayOf(Object[]... params) {
         return stream(params)

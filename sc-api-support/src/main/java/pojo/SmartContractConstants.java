@@ -2,14 +2,13 @@ package pojo;
 
 import pojo.session.DeployContractSession;
 
+import service.executor.ExecutorServices;
+
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class SmartContractConstants {
-    // a strong map: nothing else references the boxed thread id, so a weak key could be collected
-    // between init and the contract constructor, failing that deploy on this node only
-    private static final Map<Long, SmartContractConstants> sessions = new ConcurrentHashMap<>();
     public final String initiator;
     public final String contractAddress;
     public final long accessId;
@@ -22,18 +21,21 @@ public class SmartContractConstants {
         this.usedContracts = usedContracts;
     }
 
+    // kept by the executor (not here, where contract code could reach them): a strong map, nothing else
+    // references the boxed thread id; the contract gets a copy of the session's map of used contracts
     public static void initSmartContractConstants(long threadId, DeployContractSession session) {
-        sessions.put(threadId,
-                     new SmartContractConstants(session.initiatorAddress, session.contractAddress, session.accessId, session.usedContracts));
+        ExecutorServices.instance().putConstants(threadId,
+                new SmartContractConstants(session.initiatorAddress, session.contractAddress, session.accessId, new HashMap<>(session.usedContracts)));
     }
 
 
     public static void forgetSmartContractConstants(long threadId) {
-        sessions.remove(threadId);
+        ExecutorServices.instance().removeConstants(threadId);
     }
 
+    // those of the current thread only
     public static SmartContractConstants getSessionSmartContractConstants(long threadId) {
-        return Objects.requireNonNull(sessions.remove(threadId), "contract constants is null. Thread id=" + threadId);
+        return Objects.requireNonNull(ExecutorServices.instance().takeConstants(threadId), "contract constants is null. Thread id=" + threadId);
     }
 
     @Override

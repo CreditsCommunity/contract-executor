@@ -22,6 +22,33 @@
         <defaultGoal>package</defaultGoal>
         <plugins>
 
+            <!-- the module reads the libraries on the class path (see module-info.java) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <compilerArgs combine.children="append">
+                        <arg>--add-reads</arg>
+                        <arg>com.credits.contract.executor=ALL-UNNAMED</arg>
+                    </compilerArgs>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>default-testCompile</id>
+                        <configuration>
+                            <!-- the tests compile contract code of their own with javax.tools -->
+                            <compilerArgs combine.self="override">
+                                <arg>-parameters</arg>
+                                <arg>--add-modules</arg>
+                                <arg>java.compiler</arg>
+                                <arg>--add-reads</arg>
+                                <arg>com.credits.contract.executor=ALL-UNNAMED,java.compiler</arg>
+                            </compilerArgs>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>

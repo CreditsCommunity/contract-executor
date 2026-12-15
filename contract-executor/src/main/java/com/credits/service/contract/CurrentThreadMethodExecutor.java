@@ -1,6 +1,7 @@
 package com.credits.service.contract;
 
 import com.credits.general.classload.ByteCodeContractClassLoader;
+import com.credits.secure.Sandbox;
 import com.credits.service.node.apiexec.NodeApiExecInteractionServiceImpl;
 import exception.ContractExecutorException;
 import exception.ExternalSmartContractException;
@@ -10,6 +11,7 @@ import service.executor.SmartContractContext;
 
 import javax.inject.Inject;
 import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -51,6 +53,30 @@ public class CurrentThreadMethodExecutor {
         return new CurrentThreadMethodExecutor(contractContext, invokingContractAddress, method, params);
     }
 
+    // per thread of a call, the contracts it invoked through this executor: address -> the entry this executor made
+    // and the instance it deserialized. Only these, under these addresses, become states of the call's answer
+    // besides the contract's own; contract code never sees this map.
+    private static final Map<Long, Map<String, Called>> CALLED = new ConcurrentHashMap<>();
+
+    static final class Called {
+        final ExternalSmartContract entry;
+        volatile Object instance;
+
+        private Called(ExternalSmartContract entry) {
+            this.entry = entry;
+        }
+    }
+
+    /** The contracts the call that ran on the given thread invoked; forgets them (at the end of every run). */
+    static Map<String, Called> takeCalled(long threadId) {
+        final Map<String, Called> called = CALLED.remove(threadId);
+        return called != null ? called : Map.of();
+    }
+
+    private static Map<String, Called> calledByThisThread() {
+        return CALLED.computeIfAbsent(Thread.currentThread().getId(), id -> new ConcurrentHashMap<>());
+    }
+
     public Object execute() {
         final var invokingContractData = getInvokingContractData(accessId, invokingContractAddress, usedContracts);
         final var instance = getInstance(invokingContractData);
@@ -76,7 +102,8 @@ public class CurrentThreadMethodExecutor {
     }
 
     private Object getInstance(ExternalSmartContract invokingContract) {
-        var instance = invokingContract.getInstance();
+        final Called called = calledByThisThread().get(invokingContractAddress);
+        var instance = called != null && called.entry == invokingContract ? called.instance : invokingContract.getInstance();
         return instance == null
                ? createInstance(invokingContract)
                : instance;
@@ -90,7 +117,19 @@ public class CurrentThreadMethodExecutor {
         instance = deserialize(contractState, classLoader);
         initNonStaticContractFields(accessId, currentContractAddress, usedContracts, instance);
         usedContracts.get(invokingContractAddress).setInstance(instance);
+        final Called called = calledByThisThread().get(invokingContractAddress);
+        if (called != null && called.entry == invokingContract) {
+            called.instance = instance;
+        }
         return instance;
+    }
+
+    // recorded for the executor's own calls only: a thread contract code started never adds to an answer
+    private ExternalSmartContract called(ExternalSmartContract contract) {
+        if (!Sandbox.startedByContract()) {
+            calledByThisThread().put(invokingContractAddress, new Called(contract));
+        }
+        return contract;
     }
 
     private void verifyChangesContractState(ExternalSmartContract invokingContract, byte[] newContractState) {
@@ -106,7 +145,7 @@ public class CurrentThreadMethodExecutor {
                                                           Map<String, ExternalSmartContract> usedContracts) {
         final var usedContract = usedContracts.containsKey(invokingContractAddress)
                                  ? usedContracts.get(invokingContractAddress)
-                                 : new ExternalSmartContract(nodeApiExecService.getExternalSmartContractByteCode(accessId, invokingContractAddress));
+                                 : called(new ExternalSmartContract(nodeApiExecService.getExternalSmartContractByteCode(accessId, invokingContractAddress)));
         if (usedContract == null) throw new InternalError("can't get invokingExternalContract \"" + invokingContractAddress + "\"");
         usedContracts.put(invokingContractAddress, usedContract);
         return usedContract;
