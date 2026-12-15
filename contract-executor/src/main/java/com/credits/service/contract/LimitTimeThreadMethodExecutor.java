@@ -20,7 +20,7 @@ class LimitTimeThreadMethodExecutor extends LimitedExecutionMethod<Variant> {
     private final ClassLoader classLoader;
 
     public LimitTimeThreadMethodExecutor(InvokeMethodSession session, Object contractInstance) {
-        super(session);
+        super(session, contractInstance.getClass().getClassLoader());
         this.session = session;
         this.instance = contractInstance;
         this.classLoader = instance.getClass().getClassLoader();
@@ -44,7 +44,7 @@ class LimitTimeThreadMethodExecutor extends LimitedExecutionMethod<Variant> {
 
     private Variant invokeUsingPrimaryContractState(Variant... params) {
         final var classLoader = instance.getClass().getClassLoader();
-        instance = ContractCodeLimit.run("deserialize", session.executionTime, () -> deserialize(session.contractState, classLoader));
+        instance = ContractCodeLimit.run("deserialize", session.executionTime, classLoader, session.contractAddress, () -> deserialize(session.contractState, classLoader));
         return invokeIntoLimitTimeThread(params);
     }
 

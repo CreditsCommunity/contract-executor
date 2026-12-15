@@ -12,13 +12,13 @@ class Deployer extends LimitedExecutionMethod<Object> {
     private Class<?> contractClass;
 
     public Deployer(DeployContractSession session, Class<?> contractClass) {
-        super(session);
+        super(session, contractClass.getClassLoader());
         this.contractClass = contractClass;
     }
 
     public MethodResult deploy() {
         final Object instance = runForLimitTime(() -> contractClass.getDeclaredConstructor().newInstance());
-        ContractCodeLimit.run("token name check", session.executionTime, () -> {
+        ContractCodeLimit.run("token name check", session.executionTime, contractClass.getClassLoader(), session.contractAddress, () -> {
             checkThatIsNotCreditsToken(contractClass, instance);
             return null;
         });

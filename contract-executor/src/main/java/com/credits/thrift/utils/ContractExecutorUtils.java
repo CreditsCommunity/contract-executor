@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import static com.credits.ApplicationProperties.API_VERSION;
 import com.credits.secure.PermissionsManager;
+import com.credits.secure.Sandbox;
 
 public class ContractExecutorUtils {
 
@@ -19,7 +20,9 @@ public class ContractExecutorUtils {
     // the name is taken (the executor's own or the JDK's), and confining that would confine it
     // process-wide for every later call
     private static Class<?> confined(Class<?> loaded, ByteCodeContractClassLoader classLoader) {
-        if (loaded.getClassLoader() == classLoader) {
+        // (a contract's own call, today refused before it gets here, loads classes from contract code: they are
+        // confined by their loader, and the sandbox takes no changes from contract code)
+        if (loaded.getClassLoader() == classLoader && Sandbox.executorActs()) {
             CONTRACT_PERMISSIONS.dropSmartContractRights(loaded);
         }
         return loaded;
@@ -28,12 +31,15 @@ public class ContractExecutorUtils {
     public static Class<?> findRootClass(List<Class<?>> classes) {
         return classes.stream()
                 .filter(clazz -> !clazz.getName().contains("$"))
-                .findAny()
+                // the first, in the order of the deploy's byte code (findAny gives the same on this sequential stream)
+                .findFirst()
                 .orElseThrow(() -> new ContractExecutorException("executor class not compiled"));
     }
 
     public static void loadClassesToClassloader(List<ByteCodeObjectData> objectDataList, ByteCodeContractClassLoader classLoader) {
-        objectDataList.forEach(o -> confined(classLoader.loadClass(o.getName(), o.getByteCode()), classLoader));
+        final List<Class<?>> classes = new ArrayList<>(objectDataList.size());
+        objectDataList.forEach(o -> classes.add(confined(classLoader.loadClass(o.getName(), o.getByteCode()), classLoader)));
+        Sandbox.setRootClassIfAbsent(classLoader, classes);
     }
 
     public static List<Class<?>> compileSmartContractByteCode(List<ByteCodeObjectData> smartContractByteCodeData,
@@ -44,6 +50,7 @@ public class ContractExecutorUtils {
             compiledClasses.add(confined(byteCodeContractClassLoader.loadClass(compilationUnit.getName(), compilationUnit.getByteCode()),
                                           byteCodeContractClassLoader));
         }
+        Sandbox.setRootClassIfAbsent(byteCodeContractClassLoader, compiledClasses);
         return compiledClasses;
     }
 

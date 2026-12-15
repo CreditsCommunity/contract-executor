@@ -158,13 +158,61 @@ jobs:
           mkdir built
           cp "$(ls -S jars/contract-executor/target/contract-executor-*.jar | head -1)" built/contract-executor.jar
           cp "$(ls -S jars/sc-api-support/target/sc-api-support-*.jar | head -1)" built/sc-api-support.jar
+          # the executor's own module (the plain jar), started as the node starts it (README: JVM options)
+          cp "$(ls -S jars/contract-executor/target/contract-executor-*.jar | tail -1)" built/contract-executor-core.jar
+          jdk=csnode/ojdkbuild/java-11-openjdk-11.0.4
+          modules=$("$jdk/bin/java" --list-modules | sed 's/@.*//' \
+            | grep -vx -e jdk.unsupported -e jdk.aot -e jdk.internal.vm.compiler -e jdk.internal.vm.compiler.management | paste -sd,)
+          printf '%s\n' --illegal-access=deny --limit-modules "$modules" --add-modules ALL-DEFAULT \
+            --add-reads com.credits.contract.executor=ALL-UNNAMED -p "$PWD/built/contract-executor-core.jar" \
+            -cp "$PWD/built/contract-executor.jar" -m com.credits.contract.executor/com.credits.ExecutorApp > built/java-opts.txt
           python3 -m pip install --quiet thriftpy2 base58
+
+      # started as documented it serves and its self-check refuses the probe; started with java -jar it exits with 4
+      - name: Launch
+        run: |
+          mkdir launch && cd launch
+          printf '%s\n' node.api.host=127.0.0.1 node.api.port=1 contract.executor.port=19123 \
+            contract.executor.node.api.host=127.0.0.1 contract.executor.node.api.port=19124 \
+            contract.executor.read.client.timeout=0 "jdk.path=$PWD/../csnode/ojdkbuild/java-11-openjdk-11.0.4" > settings.properties
+          java="../csnode/ojdkbuild/java-11-openjdk-11.0.4/bin/java"
+          mapfile -t options < ../built/java-opts.txt
+          "$java" "${options[@]}" > served.log 2>&1 &
+          pid=$!
+          for i in $(seq 60); do
+            grep -qs 'sandbox self-check: property read: refused, reflection into java.lang: refused, reflection into the executor: refused' log/*.txt && break
+            sleep 1
+          done
+          grep -h 'self-check' log/*.txt
+          kill -0 "$pid" || { echo "::error::the executor did not keep serving"; cat served.log; exit 1; }
+          grep -qs 'reflection into the executor: refused' log/*.txt || { echo "::error::no self-check"; exit 1; }
+          kill "$pid"
+          set +e
+          "$java" -jar ../built/contract-executor.jar > jar.log 2>&1
+          code=$?
+          set -e
+          cat jar.log
+          [ "$code" -eq 4 ] || { echo "::error::java -jar exited with $code, 4 expected"; exit 1; }
 
       - name: Compare
         run: |
-          python3 node/ci/contracts/executor_harness.py \
-            --jar csnode/contract-executor.jar --jar built/contract-executor.jar \
-            --jdk csnode/ojdkbuild/java-11-openjdk-11.0.4 --work harness-run --json harness.json
+          # each executor with its own JVM options: java-opts.txt next to the jar, if any (the harness's own
+          # "-jar JAR" then follows as program arguments, which the executor ignores)
+          python3 - --jar csnode/contract-executor.jar --jar built/contract-executor.jar \
+            --jdk csnode/ojdkbuild/java-11-openjdk-11.0.4 --work harness-run --json harness.json <<'PY'
+          import os, sys
+          sys.path.insert(0, "node/ci/contracts")
+          import executor_harness as h
+          init = h.Executor.__init__
+          def with_options(self, jar, jdk, work, java_opts=()):
+              options = os.path.join(os.path.dirname(os.path.abspath(jar)), "java-opts.txt")
+              if os.path.exists(options):
+                  java_opts = list(java_opts) + [line.strip() for line in open(options) if line.strip()]
+              init(self, jar, jdk, work, java_opts)
+          h.Executor.__init__ = with_options
+          sys.argv[0] = "executor_harness.py"
+          h.main()
+          PY
 
       - name: Upload the answers
         if: always()
@@ -199,6 +247,7 @@ jobs:
           mkdir release
           cp "$(ls -S jars/contract-executor/target/contract-executor-*.jar | head -1)" release/contract-executor.jar
           cp "$(ls -S jars/sc-api-support/target/sc-api-support-*.jar | head -1)" release/sc-api-support.jar
+          cp "$(ls -S jars/contract-executor/target/contract-executor-*.jar | tail -1)" release/contract-executor-core.jar
           unzip -p release/contract-executor.jar git.properties | tee git.properties
           (cd release && sha256sum *.jar > SHA256SUMS && cat SHA256SUMS)
           commits=$(sed -n 's/^git.total.commit.count=//p' git.properties | tr -d '\r')

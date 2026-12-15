@@ -2,6 +2,7 @@ package com.credits.service.contract;
 
 import com.credits.general.thrift.generated.Variant;
 
+import java.util.Map;
 import java.util.Objects;
 
 import static com.credits.general.thrift.generated.Variant._Fields.V_STRING;
@@ -13,6 +14,8 @@ public class MethodResult {
     private final Throwable exception;
     private final long threadId;
     private Object invokedObject;
+    // the contracts the call invoked through the executor (address -> what the executor made for them)
+    private Map<String, CurrentThreadMethodExecutor.Called> calledContracts = Map.of();
 
     public MethodResult(Variant returnValue, long spentCpuTime, long threadId) {
         this.spentCpuTime = spentCpuTime;
@@ -47,6 +50,14 @@ public class MethodResult {
 
     public void setInvokedObject(Object invokedObject) {
         this.invokedObject = invokedObject;
+    }
+
+    Map<String, CurrentThreadMethodExecutor.Called> getCalledContracts() {
+        return calledContracts;
+    }
+
+    void setCalledContracts(Map<String, CurrentThreadMethodExecutor.Called> calledContracts) {
+        this.calledContracts = calledContracts;
     }
 
     public long getThreadId() {

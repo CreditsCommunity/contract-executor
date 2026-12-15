@@ -1,5 +1,6 @@
 package com.credits.service.contract;
 
+import com.credits.secure.Sandbox;
 import exception.ContractExecutorException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +24,8 @@ import static org.apache.commons.lang3.exception.ExceptionUtils.rethrow;
  * answer build 1518 gives. One that is still running after the limit is stopped, and the answer is
  * held back for HOLD_MS before a failure is returned: the node stops waiting long before (its
  * executor_receive_timeout, 4 s by default), as it does with build 1518, which never answers.
+ *
+ * The code runs in a thread group of its own, as a contract method does: any thread it starts ends with the run.
  */
 public final class ContractCodeLimit {
     private static final Logger logger = LoggerFactory.getLogger(ContractCodeLimit.class);
@@ -35,18 +38,21 @@ public final class ContractCodeLimit {
     private ContractCodeLimit() {
     }
 
-    public static <R> R run(String what, long executionTimeMs, Callable<R> block) {
+    // contractLoader: the loader of the contract's classes; contractAddress: the contract, if known
+    public static <R> R run(String what, long executionTimeMs, ClassLoader contractLoader, String contractAddress, Callable<R> block) {
         final long limit = Math.max(executionTimeMs, MIN_LIMIT_MS);
         final var task = new FutureTask<>(block);
-        final var thread = new Thread(task, Thread.currentThread().getName() + " " + what);
+        final var call = Sandbox.Call.open(contractLoader, contractAddress);
+        final var thread = call.newThread(task, Thread.currentThread().getName() + " " + what);
         thread.setDaemon(true);
-        thread.start();
         try {
+            thread.start();
             return task.get(limit, MILLISECONDS);
         } catch (ExecutionException e) {
             return rethrow(e.getCause());
         } catch (TimeoutException e) {
             stop(thread);
+            call.end();
             logger.warn("{}: contract code still running after {} ms, stopped; the answer is held back {} ms", what, limit, HOLD_MS);
             hold();
             throw new ContractExecutorException(what + ": contract code did not end within " + limit + " ms");
@@ -54,6 +60,8 @@ public final class ContractCodeLimit {
             stop(thread);
             Thread.currentThread().interrupt();
             throw new ContractExecutorException(what + ": interrupted");
+        } finally {
+            call.end();
         }
     }
 

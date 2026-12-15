@@ -4,6 +4,7 @@ import com.credits.scapi.internal.v0.SmartContractApi;
 import pojo.ExternalSmartContract;
 import pojo.SmartContractContextData;
 import service.executor.ContractExecutorService;
+import service.executor.ExecutorServices;
 import service.node.NodeApiExecInteractionService;
 
 import java.math.BigDecimal;
@@ -14,8 +15,9 @@ import static pojo.SmartContractConstants.getSessionSmartContractConstants;
 public abstract class SmartContract extends SmartContractApi {
 
     private static final long serialVersionUID = -7107388825339899265L;
-    private static NodeApiExecInteractionService nodeApiService;
-    private static ContractExecutorService contractExecutorService;
+    // final, from the executor: no contract can replace them
+    private static final NodeApiExecInteractionService nodeApiService = ExecutorServices.instance().nodeApiService();
+    private static final ContractExecutorService contractExecutorService = ExecutorServices.instance().contractExecutorService();
     private transient Map<String, ExternalSmartContract> usedContracts;
 
     protected final transient long accessId;

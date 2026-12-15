@@ -11,6 +11,8 @@ import com.credits.general.util.GeneralConverter;
 import com.credits.general.util.compiler.CompilationException;
 import com.credits.general.util.compiler.InMemoryCompiler;
 import com.credits.secure.PermissionsManager;
+import com.credits.scapi.support.ContractServices;
+import com.credits.secure.Sandbox;
 import com.credits.service.node.apiexec.NodeApiExecInteractionServiceImpl;
 import exception.ContractExecutorException;
 import pojo.ExternalSmartContract;
@@ -23,6 +25,7 @@ import service.executor.SmartContractContext;
 import service.node.NodeApiExecStoreTransactionService;
 
 import javax.inject.Inject;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -53,7 +56,10 @@ public class ContractExecutorServiceImpl implements ContractExecutorService {
         this.permissionManager = permissionManager;
         this.nodeApiExecService = nodeApiExecService;
         this.properties = properties;
-        allVersionsSmartContractClass.forEach(contract -> initStaticContractFields(nodeApiExecService, this, threadPoolExecutor, contract));
+        // what the contract API's classes call: published to them through the executor's module, not by writing
+        // their fields; the classes are initialised here, at start, as before
+        ContractServices.publish(nodeApiExecService, this);
+        allVersionsSmartContractClass.forEach(ContractExecutorServiceImpl::initialise);
         permissionManager.grantAllPermissions(NodeApiExecInteractionServiceImpl.class);
     }
 
@@ -63,7 +69,8 @@ public class ContractExecutorServiceImpl implements ContractExecutorService {
         dropRightsOfContractClass(contractClass);
         final var methodResult = new Deployer(session, contractClass).deploy();
         final var newContractState = methodResult.getInvokedObject() != null
-                                     ? ContractCodeLimit.run("serialize", session.executionTime, () -> serialize(methodResult.getInvokedObject()))
+                                     ? ContractCodeLimit.run("serialize", session.executionTime, contractClass.getClassLoader(),
+                                                             session.contractAddress, () -> serialize(methodResult.getInvokedObject()))
                                      : new byte[0];
         return new ReturnValue(newContractState,
                                singletonList(methodResult.getException() == null
@@ -76,28 +83,50 @@ public class ContractExecutorServiceImpl implements ContractExecutorService {
     public ReturnValue executeSmartContract(InvokeMethodSession session) throws ContractExecutorException {
         final var contractClassLoader = getSmartContractClassLoader();
         loadClassesToClassloader(session.byteCodeObjectDataList,contractClassLoader);
-        final var instance = ContractCodeLimit.run("deserialize", session.executionTime,
+        final var instance = ContractCodeLimit.run("deserialize", session.executionTime, contractClassLoader, session.contractAddress,
                                                    () -> deserialize(session.contractState, contractClassLoader));
 
-        initNonStaticContractFields(session, instance);
         addThisContractToUsedContracts(session, instance);
-        return executeContractMethod(session, instance);
+        // the contract gets a map of its own: what it puts there never becomes a state of the answer
+        final Map<String, ExternalSmartContract> contractView = new HashMap<>(session.usedContracts);
+        initNonStaticContractFields(session.accessId, session.initiatorAddress, contractView, instance);
+        return executeContractMethod(session, instance, contractView);
     }
 
-    private ReturnValue executeContractMethod(InvokeMethodSession session, Object contractInstance) {
+    private ReturnValue executeContractMethod(InvokeMethodSession session, Object contractInstance,
+                                              Map<String, ExternalSmartContract> contractView) {
         final var executor = new LimitTimeThreadMethodExecutor(session, contractInstance);
+        final var contractLoader = contractInstance.getClass().getClassLoader();
         dropRightsOfContractClass(contractInstance.getClass());
         final var methodResults = executor.executeIntoLimitTimeThread();
 
-        session.usedContracts.values().forEach(contract -> contract.getContractData().setContractState(
-                ContractCodeLimit.run("serialize", session.executionTime, () -> serialize(contract.getInstance()))));
+        // the answer has the contract's own state and those of the contracts it called through the executor, under
+        // the addresses the executor recorded for them, with the instances it made: nothing contract code puts in
+        // its map of used contracts
+        final Map<String, ExternalSmartContract> answered = new HashMap<>();
+        final Map<String, Object> instances = new HashMap<>();
+        answered.put(session.contractAddress, session.usedContracts.get(session.contractAddress));
+        instances.put(session.contractAddress, session.usedContracts.get(session.contractAddress).getInstance());
+        for (MethodResult methodResult : methodResults) {
+            methodResult.getCalledContracts().forEach((address, called) -> {
+                // the live instances at the end, as the executor serialised its used contracts before (on 1518 no
+                // call of another contract gets this far); none if the executor made no instance
+                if (!address.equals(session.contractAddress) && called.instance != null) {
+                    answered.put(address, called.entry);
+                    instances.put(address, called.instance);
+                }
+            });
+        }
+        answered.forEach((address, contract) -> contract.getContractData().setContractState(
+                ContractCodeLimit.run("serialize", session.executionTime, contractLoader, session.contractAddress,
+                                      () -> serialize(instances.get(address)))));
         ReturnValue res = new ReturnValue(session.usedContracts.get(session.contractAddress).getContractData().getContractState(),
                                methodResults.stream()
                                        .map(mr -> mr.getException() == null
                                                   ? createSuccessMethodResult(mr, nodeApiExecService)
                                                   : createFailureMethodResult(mr, nodeApiExecService))
                                        .collect(toList()),
-                               session.usedContracts);
+                               answered);
         return res;
     }
 
@@ -126,7 +155,7 @@ public class ContractExecutorServiceImpl implements ContractExecutorService {
         var contractClassLoader = new ByteCodeContractClassLoader();
         compileSmartContractByteCode(byteCodeObjectDataList, contractClassLoader);
         return SmartContractAnalyzer.getContractVariables(
-                ContractCodeLimit.run("deserialize", 0, () -> deserialize(contractState, contractClassLoader)));
+                ContractCodeLimit.run("deserialize", 0, contractClassLoader, null, () -> deserialize(contractState, contractClassLoader)));
     }
 
     @Override
@@ -153,6 +182,14 @@ public class ContractExecutorServiceImpl implements ContractExecutorService {
         return createCurrentThreadMethodExecutor(contractContext, invokingContractAddress, method, params).execute();
     }
 
+    private static void initialise(Class<?> clazz) {
+        try {
+            Class.forName(clazz.getName(), true, clazz.getClassLoader());
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private void verifyPayableCall(String method) {
         if (method.equals("payable")) throw new ContractExecutorException("payable method cannot be called");
     }
@@ -176,6 +213,8 @@ public class ContractExecutorServiceImpl implements ContractExecutorService {
             throw new ContractExecutorException("contract class " + contractClass.getName() + " is not defined by the contract");
         }
         permissionManager.dropSmartContractRights(contractClass);
+        // the class a denial of this call names, as in build 1518, where it was the only class confined
+        Sandbox.setRootClass(contractClass.getClassLoader(), contractClass);
     }
 
     private List<Class<?>> compileClassesAndDropPermissions(List<ByteCodeObjectData> byteCodeObjectList, ByteCodeContractClassLoader classLoader)
