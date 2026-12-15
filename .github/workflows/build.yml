@@ -260,7 +260,10 @@ jobs:
           NOTES
           # executor-<name>-rc<N>: a pre-release, which the set-up of the node packages (it takes the
           # latest release) does not download
-          prerelease=
+          # a final release is not marked latest either: published node packages download the latest
+          # release in their set-up, so a maintainer marks it latest (gh release edit --latest) once
+          # the node release that can start it is out
+          prerelease=--latest=false
           case "$GITHUB_REF_NAME" in *-rc*) prerelease=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $prerelease \
             --title "Contract executor ${GITHUB_REF_NAME#executor-} (build ${commits})" --notes-file notes.md
